@@ -51,54 +51,31 @@ void exampleCKKS() {
     Ciphertext<DCRTPoly> encInputVector = cc->Encrypt(keys.publicKey, plainInputVector);
 
 
-    // PHASE 2: Homomorphic Operations
+    // Phase 3: Leveled HE 
 
-
-    // Homomorphic Multiplication 
-    Ciphertext<DCRTPoly> encSquaredVector = cc->EvalMult(encInputVector, encInputVector);
-
-    // Eiman added these things here
-    // Homomorphic Addition 
-    Ciphertext<DCRTPoly> encAddition = cc->EvalAdd(encInputVector, encInputVector);
-
-    // Homomorphic Subtraction 
-     Ciphertext<DCRTPoly> encSubtraction = cc->EvalSub(encInputVector, encInputVector);
-
-    // Homomorphic Scalar Multiplication
-     Ciphertext<DCRTPoly> encScalarMult = cc->EvalMult(encInputVector, 5.0);
-
-     // Homorphic rotation (shifts left by 1 slot; but 1 doesn't wrap around)
-    Ciphertext<DCRTPoly> encRotatedVector1 = cc->EvalRotate(encInputVector, 1);
-    
+    // Success case 
+    // Mutiplication x^3 = x*x*x  (2 mults)
+    Ciphertext<DCRTPoly> x1 = cc->EvalMult(encInputVector, encInputVector); 
+    Ciphertext<DCRTPoly> x2 = cc->EvalMult(x1, encInputVector); 
 
     Plaintext plainResult;
-    // decryption m = Dec(sk, c)
-    cc->Decrypt(keys.secretKey, encSquaredVector, &plainResult);
+    cc->Decrypt(keys.secretKey, x2, &plainResult);
     plainResult->SetLength(inputVector.size());
-    std::cout << "\nDecrypted squared vector: " << plainResult << std::endl;
+    std::cout << "\nDecrypted x^3 vector: " << plainResult << std::endl;
 
-    // Eiman Added these things for homomorphic operations she tried 
-    Plaintext plainResultAddition;
-    cc->Decrypt(keys.secretKey, encAddition, &plainResultAddition);
-    plainResultAddition->SetLength(inputVector.size());
-    std::cout << "\nDecrypted Addition Vector: " << plainResultAddition << std::endl;
+    // Failure case
+    // Multiplication x^5 = x*x*x*x*x (4 mults)
+   Ciphertext<DCRTPoly> x3 = cc->EvalMult(x2, encInputVector);
+   Ciphertext<DCRTPoly> x4 = cc->EvalMult(x3, encInputVector);
+   
+   // decryption error is too high here. 
+   Plaintext plainResult2;
+   cc->Decrypt(keys.secretKey, x4, &plainResult2);
+   plainResult2->SetLength(inputVector.size());
+   std::cout << "\nDecrypted x^5 vector: " << plainResult2 << std::endl;
 
-    // there could be an error here because subtraction of same vectors should give zero vector
-    Plaintext plainResulSubtraction;
-    cc->Decrypt(keys.secretKey, encSubtraction, &plainResulSubtraction);
-    plainResulSubtraction->SetLength(inputVector.size());
-    std::cout << "\nDecrypted Subtraction Vector: " << plainResulSubtraction << std::endl;
+   
 
-    Plaintext plainResulScalarMult;
-    cc->Decrypt(keys.secretKey, encScalarMult, &plainResulScalarMult);
-    plainResulScalarMult->SetLength(inputVector.size());
-    std::cout << "\nDecrypted Scalar Multiplication Vector: " << plainResulScalarMult << std::endl;
-
-    Plaintext plainResultRotated1;
-    cc->Decrypt(keys.secretKey, encRotatedVector1, &plainResultRotated1);
-    plainResultRotated1->SetLength(inputVector.size());
-    std::cout << "\nDecrypted Rotated Vector (1 slot) " << plainResultRotated1 << std::endl;
-    
 }
 
 
