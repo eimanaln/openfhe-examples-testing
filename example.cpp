@@ -3,47 +3,44 @@
 
 using namespace lbcrypto;
 
+#define DEBUG 1
 
-// using this simple real number example to understand this example https://github.com/openfheorg/openfhe-development/blob/main/src/pke/examples/simple-real-numbers.cpp 
+void customCircuit1(){
 
-void exampleCKKS() {
-
-    // 1. clear all previous contexts from memory (this is not used in most examples)
-    //CryptoContextFactory<DCRTPoly>::RelenanoaseAllContexts();
-    
     // 2. Set CryptoContext parameters
     CCParams<CryptoContextCKKSRNS> params;
 
-    params.SetMultiplicativeDepth(3); // maximum possible depth given a multiplication & not the total number of mults supported by scheme
-    params.SetScalingModSize(59); // determines the bit length of the scaling factor but not the scaling factor itself; chosen based on the precision required and the reminaing parameters like multiplictive depth
-    params.SetFirstModSize(60); // sets bit length of the first prime q_{0} in the modulus chain; determines the noise and scaling of the first level. 
-    params.SetRingDim(32768); // sets N which is the degree of the polynomial ring; 2^15 = 32768
-    params.SetSecurityLevel(SecurityLevel::HEStd_128_classic); // You have 4 options to chose from based on FHE standards: HEStd_128_classic, HEStd_192_classic, HEStd_256_classic, and HEStd_NotSet (the user has to set it here)
-    params.SetScalingTechnique(FIXEDAUTO); // rescalling is automatically done before homomorphic multiplication
+    params.SetMultiplicativeDepth(7); 
+    params.SetScalingModSize(59); 
+    params.SetFirstModSize(60); 
+    params.SetRingDim(32768); 
+    params.SetBatchSize(4);
+    params.SetSecurityLevel(SecurityLevel::HEStd_128_classic); 
+    params.SetScalingTechnique(FIXEDAUTO); 
 
 
     // generate crypto context
     auto cc = GenCryptoContext(params);
     
     // enabling crypto cababilities of the cryptoContext 
-    cc->Enable(PKE); // PKE: key generation, encryption, decryption
-    cc->Enable(KEYSWITCH); // Allows ciphertext encrypted under one key to be transformed to ciphertext encrypted under another key without decryption; rotation keys and rescalling after multiplication 
-    cc->Enable(LEVELEDSHE); // enables basic homomorphic operations on cihpher texts; supports a fixed number of multiplications withput bootstrapping 
-    cc->Enable(ADVANCEDSHE); // enables basic homomorphic operations like rotations, conjugation, inner product and summations accross slots
+    cc->Enable(PKE); 
+    cc->Enable(KEYSWITCH); 
+    cc->Enable(LEVELEDSHE);
+    cc->Enable(ADVANCEDSHE); // needed for rotations 
 
     // 3. Key Generation
     KeyPair<DCRTPoly> keys = cc->KeyGen();
-    //std::cout << "generated keys: " << keys.publicKey << " " << keys.secretKey << std::endl;
 
     // 4. creates a relinearization key to return the multiplication result to a ciphertext of size 2
     cc->EvalMultKeyGen(keys.secretKey);
 
-    // generates rotation key that allo roation by 1 and 2 slots 
-    cc->EvalRotateKeyGen(keys.secretKey, {1, 2}); // do we rotate here? 
+    // generates rotation key that allo roation by 1 and 2 slots
+    // second parameter is an indexList (list of rotation indices) --> list of rotations supp
+    cc->EvalRotateKeyGen(keys.secretKey, {3}); 
 
     std::cout << "CryptoContext generated successfully!" << std::endl;
 
-    std::vector<double> inputVector = {0.1, 0.2, 0.3, 0.4, 0.5};
+    std::vector<double> inputVector = {1, 2, 3, 4};
     Plaintext plainInputVector = cc->MakeCKKSPackedPlaintext(inputVector);
 
 
@@ -51,37 +48,76 @@ void exampleCKKS() {
     Ciphertext<DCRTPoly> encInputVector = cc->Encrypt(keys.publicKey, plainInputVector);
 
 
-    // Phase 3: Leveled HE 
+    // Perfom the following circuit f(x) = a*x^2 + (5/3)*x + rot(x,3)
+    Ciphertext<DCRTPoly> firstTerm = cc->EvalMult(encInputVector, encInputVector);
 
-    // Success case 
-    // Mutiplication x^3 = x*x*x  (2 mults)
-    Ciphertext<DCRTPoly> x1 = cc->EvalMult(encInputVector, encInputVector); 
-    Ciphertext<DCRTPoly> x2 = cc->EvalMult(x1, encInputVector); 
+    #if DEBUG
+        Plaintext plainFirstTerm;
+        cc->Decrypt(keys.secretKey, firstTerm, &plainFirstTerm);
+        plainFirstTerm->SetLength(inputVector.size());
+        std::cout << "\nDecrypted first term (x^2): " << plainFirstTerm << std::endl;
+    #endif
 
+    firstTerm = cc->EvalMult(firstTerm, 2.0); // a=2 
+
+    #if DEBUG 
+        Plaintext plainFirstTermScaled;
+        cc->Decrypt(keys.secretKey, firstTerm, &plainFirstTermScaled);
+        plainFirstTermScaled->SetLength(inputVector.size());
+        std::cout << "\nDecrypted first term scaled (2*x^2): " << plainFirstTermScaled << std::endl;
+    #endif
+
+    Ciphertext<DCRTPoly> secondTerm = cc->EvalMult(encInputVector, 5.0/3.0);
+
+    #if DEBUG 
+        Plaintext plainSecondTerm;
+        cc->Decrypt(keys.secretKey, secondTerm, &plainSecondTerm);
+        plainSecondTerm->SetLength(inputVector.size());
+        std::cout << "\nDecrypted second term ((5/3)*x): " << plainSecondTerm << std::endl;
+
+    #endif
+
+    Ciphertext<DCRTPoly> thirdTerm = cc->EvalRotate(encInputVector, 3);
+
+    #if DEBUG 
+        Plaintext plainThirdTerm;
+        cc->Decrypt(keys.secretKey, thirdTerm, &plainThirdTerm);
+        plainThirdTerm->SetLength(inputVector.size());
+        std::cout << "\nDecrypted third term (rot(x,3)): " << plainThirdTerm << std::endl;
+
+    #endif
+
+    // term1 + term2
+    Ciphertext<DCRTPoly> Buffer1 = cc->EvalAdd(firstTerm, secondTerm);
+
+    #if DEBUG 
+        Plaintext plainBuffer1;
+        cc->Decrypt(keys.secretKey, Buffer1, &plainBuffer1);
+        plainBuffer1->SetLength(inputVector.size());
+        std::cout << "\nDecrypted Buffer1 (firstTerm + secondTerm): " << plainBuffer1 << std::endl;
+    #endif
+
+    Ciphertext<DCRTPoly> finalResult = cc->EvalAdd(Buffer1, thirdTerm);
+
+
+    // Decrypt the final result
     Plaintext plainResult;
-    cc->Decrypt(keys.secretKey, x2, &plainResult);
-    plainResult->SetLength(inputVector.size());
-    std::cout << "\nDecrypted x^3 vector: " << plainResult << std::endl;
+    cc->Decrypt(keys.secretKey, finalResult, &plainResult);
+    plainResult->SetLength(4);
+    std::cout << "\nDecrypted f(x): " << plainResult << std::endl;
 
-    // Failure case
-    // Multiplication x^5 = x*x*x*x*x (4 mults)
-   Ciphertext<DCRTPoly> x3 = cc->EvalMult(x2, encInputVector);
-   Ciphertext<DCRTPoly> x4 = cc->EvalMult(x3, encInputVector);
-   
-   // decryption error is too high here. 
-   Plaintext plainResult2;
-   cc->Decrypt(keys.secretKey, x4, &plainResult2);
-   plainResult2->SetLength(inputVector.size());
-   std::cout << "\nDecrypted x^5 vector: " << plainResult2 << std::endl;
+    // catch2 frame
 
-   
+    std::vector<double> expectedResult = {7.6666667, 12.333333, 25, 41.666667};
+    std::vector<double> extractedResultsValues = plainResult->GetRealPackedValue();;
+    REQUIRE(extractedResultsValues == expectedResult);
+
 
 }
 
-
 int main() {
 
-    exampleCKKS();
+    customCircuit1();
 
     return 0; 
 } 
