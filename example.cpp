@@ -5,9 +5,8 @@ using namespace lbcrypto;
 
 #define DEBUG 1
 
-void customCircuit1(){
+void customCircuit2(){
 
-    // 2. Set CryptoContext parameters
     CCParams<CryptoContextCKKSRNS> params;
 
     params.SetMultiplicativeDepth(7); 
@@ -36,7 +35,7 @@ void customCircuit1(){
 
     // generates rotation key that allo roation by 1 and 2 slots
     // second parameter is an indexList (list of rotation indices) --> list of rotations supp
-    cc->EvalRotateKeyGen(keys.secretKey, {3}); 
+    cc->EvalRotateKeyGen(keys.secretKey, {1}); 
 
     std::cout << "CryptoContext generated successfully!" << std::endl;
 
@@ -48,76 +47,34 @@ void customCircuit1(){
     Ciphertext<DCRTPoly> encInputVector = cc->Encrypt(keys.publicKey, plainInputVector);
 
 
-    // Perfom the following circuit f(x) = a*x^2 + (5/3)*x + rot(x,3)
-    Ciphertext<DCRTPoly> firstTerm = cc->EvalMult(encInputVector, encInputVector);
+    // 1. Rotate Vectors 
+    Ciphertext<DCRTPoly> firstVec = cc->EvalRotate(encInputVector, 1); 
+    Ciphertext<DCRTPoly> secondVec = cc->EvalRotate(firstVec, 1);
+    Ciphertext<DCRTPoly> thirdVec = cc->EvalRotate(secondVec, 1);
 
-    #if DEBUG
-        Plaintext plainFirstTerm;
-        cc->Decrypt(keys.secretKey, firstTerm, &plainFirstTerm);
-        plainFirstTerm->SetLength(inputVector.size());
-        std::cout << "\nDecrypted first term (x^2): " << plainFirstTerm << std::endl;
-    #endif
+    // 2. accumulate addition in first value 
+    Ciphertext<DCRTPoly> acc1 = cc->EvalAdd(encInputVector, firstVec);
+    Ciphertext<DCRTPoly> acc2 = cc->EvalAdd(acc1, secondVec);
+    Ciphertext<DCRTPoly> finalResult = cc->EvalAdd(acc2, thirdVec); 
 
-    firstTerm = cc->EvalMult(firstTerm, 2.0); // a=2 
-
-    #if DEBUG 
-        Plaintext plainFirstTermScaled;
-        cc->Decrypt(keys.secretKey, firstTerm, &plainFirstTermScaled);
-        plainFirstTermScaled->SetLength(inputVector.size());
-        std::cout << "\nDecrypted first term scaled (2*x^2): " << plainFirstTermScaled << std::endl;
-    #endif
-
-    Ciphertext<DCRTPoly> secondTerm = cc->EvalMult(encInputVector, 5.0/3.0);
-
-    #if DEBUG 
-        Plaintext plainSecondTerm;
-        cc->Decrypt(keys.secretKey, secondTerm, &plainSecondTerm);
-        plainSecondTerm->SetLength(inputVector.size());
-        std::cout << "\nDecrypted second term ((5/3)*x): " << plainSecondTerm << std::endl;
-
-    #endif
-
-    Ciphertext<DCRTPoly> thirdTerm = cc->EvalRotate(encInputVector, 3);
-
-    #if DEBUG 
-        Plaintext plainThirdTerm;
-        cc->Decrypt(keys.secretKey, thirdTerm, &plainThirdTerm);
-        plainThirdTerm->SetLength(inputVector.size());
-        std::cout << "\nDecrypted third term (rot(x,3)): " << plainThirdTerm << std::endl;
-
-    #endif
-
-    // term1 + term2
-    Ciphertext<DCRTPoly> Buffer1 = cc->EvalAdd(firstTerm, secondTerm);
-
-    #if DEBUG 
-        Plaintext plainBuffer1;
-        cc->Decrypt(keys.secretKey, Buffer1, &plainBuffer1);
-        plainBuffer1->SetLength(inputVector.size());
-        std::cout << "\nDecrypted Buffer1 (firstTerm + secondTerm): " << plainBuffer1 << std::endl;
-    #endif
-
-    Ciphertext<DCRTPoly> finalResult = cc->EvalAdd(Buffer1, thirdTerm);
+    // 3. Extract first value only by multiplying with [1,0,0,0]
+    std::vector<double> selectorVector = {1, 0, 0, 0};
+    Plaintext plainSelectorVector = cc->MakeCKKSPackedPlaintext(selectorVector);
+    Ciphertext<DCRTPoly> finalResultSelected = cc->EvalMult(finalResult, plainSelectorVector);
 
 
+    
     // Decrypt the final result
     Plaintext plainResult;
-    cc->Decrypt(keys.secretKey, finalResult, &plainResult);
-    plainResult->SetLength(4);
+    cc->Decrypt(keys.secretKey, finalResultSelected, &plainResult);
+    plainResult->SetLength(1);
     std::cout << "\nDecrypted f(x): " << plainResult << std::endl;
-
-    // catch2 frame
-
-    std::vector<double> expectedResult = {7.6666667, 12.333333, 25, 41.666667};
-    std::vector<double> extractedResultsValues = plainResult->GetRealPackedValue();;
-    REQUIRE(extractedResultsValues == expectedResult);
-
 
 }
 
 int main() {
 
-    customCircuit1();
+    customCircuit2();
 
     return 0; 
 } 
